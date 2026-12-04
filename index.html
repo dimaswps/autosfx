@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>AudioFX</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="head">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M3 12h2M7 8v8M11 4v16M15 7v10M19 10v4M21 12h0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+    </div>
+    <div class="titles">
+      <h1>AudioFX</h1>
+      <div class="sub">Dialog mix otomatis · v<span id="ver">–</span></div>
+    </div>
+    <button id="updBtn" class="icon-btn" title="Cek update" aria-label="Cek update">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      <i id="updDot" class="dot hidden"></i>
+    </button>
+    <button id="themeBtn" class="icon-btn" title="Ganti tema terang/gelap" aria-label="Ganti tema">
+      <svg class="moon" viewBox="0 0 24 24" width="18" height="18"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="currentColor"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg>
+    </button>
+  </header>
+
+  <main>
+    <section class="card" id="seqCard">
+      <div class="row between">
+        <div class="seqname">
+          <div class="label">Sequence aktif</div>
+          <div id="seqName" class="strong">—</div>
+        </div>
+        <button id="reloadBtn" class="ghost-btn" title="Muat ulang daftar track">Muat ulang</button>
+      </div>
+      <button id="analyzeBtn" class="primary-btn wide">Analisis audio</button>
+      <div id="progress" class="progress hidden"><div class="bar"><i id="progBar"></i></div><div id="progText" class="muted small"></div></div>
+      <p id="seqHint" class="muted small">Analisis mendengarkan tiap track lalu menyarankan setelan. Belum ada yang berubah sampai kamu klik Terapkan.</p>
+    </section>
+
+    <section class="card hidden" id="warnCard">
+      <h2>Perlu diperhatikan</h2>
+      <div id="warnList"></div>
+    </section>
+
+    <section class="card" id="trackCard">
+      <h2>Track audio</h2>
+      <div id="trackList" class="tracks"><p class="muted small">Buka sequence lalu klik Muat ulang.</p></div>
+    </section>
+
+    <section class="card" id="busCard">
+      <h2>Submix Dialog &amp; Master</h2>
+      <div class="chain">
+        <div class="chain-row"><span class="chip">Submix</span><span>Semua mic digabung &amp; dirapikan</span></div>
+        <div class="chain-row"><span class="chip">Master</span><span>Pengaman suara pecah</span></div>
+      </div>
+      <p class="muted small">Mengikuti setelan project referensi, kecuali yang kamu nyalakan di bawah.</p>
+      <div id="globalList"></div>
+    </section>
+
+    <section class="card apply">
+      <button id="applyBtn" class="primary-btn wide big" disabled>Terapkan</button>
+      <p class="muted small">Project akan ditutup sebentar lalu dibuka lagi. Backup otomatis disimpan di folder <b>AudioFX Backup</b>. Bisa diterapkan ulang kapan saja kalau mau diubah.</p>
+    </section>
+
+    <section class="card hidden" id="logCard">
+      <div class="row between"><h2>Hasil</h2><button id="logClose" class="ghost-btn">Tutup</button></div>
+      <pre id="log"></pre>
+    </section>
+  </main>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h2 id="modalTitle">Terapkan?</h2>
+      <div id="modalBody"></div>
+      <div class="row end gap">
+        <button id="modalNo" class="ghost-btn">Batal</button>
+        <button id="modalYes" class="primary-btn">Ya, terapkan</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/main.js"></script>
+</body>
+</html>
