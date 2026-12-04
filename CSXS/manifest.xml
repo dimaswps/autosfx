@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.audiofx.panel" ExtensionBundleVersion="0.3.0" ExtensionBundleName="AudioFX" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.audiofx.panel" ExtensionBundleVersion="0.3.1" ExtensionBundleName="AudioFX" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.audiofx.panel.main" Version="0.3.0"/>
+    <Extension Id="com.audiofx.panel.main" Version="0.3.1"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

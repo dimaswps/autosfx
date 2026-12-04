@@ -144,6 +144,7 @@
     // global
     const g = $('globalList'); g.innerHTML = '';
     if (adv) adv.global.forEach(s => g.appendChild(suggEl(s)));
+    $('busCard').classList.toggle('hidden', !(adv && adv.global.length));
     // peringatan
     const w = adv ? adv.warns : [];
     $('warnCard').classList.toggle('hidden', !w.length);
@@ -203,8 +204,8 @@
         (repl.length ? '<li>Setelan lama diganti di <b>' + list(repl) + '</b></li>' : '') +
         (kept.length ? '<li>Setelan lama dibiarkan di ' + list(kept) + '</li>' : '') +
         (strip.length ? '<li>Efek klip lama dilepas di <b>' + list(strip) + '</b></li>' : '') +
-        '<li>Mic digabung ke submix Dialog: <b>' + list(plan.micIndices) + '</b></li>' +
-        '<li>Pengaman suara pecah di Master</li>' +
+        '<li>Suara mic digabung &amp; dirapikan: <b>' + list(plan.micIndices) + '</b></li>' +
+        '<li>Pengaman suara pecah dipasang</li>' +
         '</ul><p class="muted small">Project ditutup sebentar lalu dibuka lagi. Backup dibuat dulu.</p>');
       if (!ok) { busy(false); return; }
       $('log').textContent = '';
@@ -232,7 +233,7 @@
       techLog.push('backup: ' + bpath);
       progress(0.55, 'Membaca project…'); await tick();
       const xml = zlib.gunzipSync(fs.readFileSync(pp)).toString('utf8');
-      progress(0.7, 'Menyisipkan submix & routing…'); await tick();
+      progress(0.7, 'Menyiapkan gabungan suara mic…'); await tick();
       const res = E.inject(xml, E.templates, { sequenceId: fresh.sequenceID, micIndices: plan.micIndices, submixParams: plan.submixParams, limiterParams: plan.limiterParams, trimTrackFx: plan.trackFx.filter(p => p.replace && p.effects.length).map(p => ({ index: p.index, keep: p.effects.length })) });
       res.report.forEach(l => log('  ' + l));
       try { fs.writeFileSync(bpath.replace(/\.prproj$/, '.log.txt'), techLog.concat(res.report).join('\n'), 'utf8'); } catch (e) { /* abaikan */ }

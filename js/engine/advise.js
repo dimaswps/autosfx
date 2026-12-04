@@ -33,12 +33,12 @@ function trackSuggestions(t, info) {
   const clipFx = {}; let fxClips = 0;
   for (const c of trackInfo.clips) if (c.fxNames && c.fxNames.length) { fxClips++; c.fxNames.forEach(n => { clipFx[n] = (clipFx[n] || 0) + 1; }); }
   const clipFxNames = Object.keys(clipFx);
-  const strip = { id: 'stripclip', title: 'Lepas efek klip lama', detail: fxClips + ' klip sudah punya efek sendiri (' + clipFxNames.slice(0, 3).join(', ') + (clipFxNames.length > 3 ? ', …' : '') + '). Bisa bertumpuk dengan setelan baru.', on: false, stripClip: true };
+  const strip = { id: 'stripclip', title: 'Lepas efek klip lama', detail: fxClips + ' klip sudah punya efek sendiri. Bisa bertumpuk dengan setelan baru.', tech: clipFxNames.join(', '), on: false, stripClip: true };
   const overlaps = id => !strip.on && (CLIP_OVERLAP[id] || []).some(n => clipFx[n]);
   // efek track yang sudah ada
   if (trackInfo.trackFx && trackInfo.trackFx.length) {
     const looksOurs = trackInfo.trackFx.every(n => /Parametric Equalizer|Multiband Compressor|DeEsser|DeHummer/.test(n));
-    s.push({ id: 'replace', title: 'Ganti efek track lama', detail: 'Track ini sudah punya ' + trackInfo.trackFx.join(', ') + '. Nyalakan untuk menggantinya dengan setelan baru; matikan untuk membiarkannya.', on: looksOurs, replace: true });
+    s.push({ id: 'replace', title: 'Ganti efek track lama', detail: 'Track ini sudah punya setelan sendiri. Nyalakan untuk menggantinya; matikan untuk membiarkannya.', tech: trackInfo.trackFx.join(', '), on: looksOurs, replace: true });
   }
   // Dengung rendah
   const hp = tilt.rumble > -15 ? 120 : tilt.rumble > -25 ? 100 : 80;
@@ -62,17 +62,17 @@ function trackSuggestions(t, info) {
     const ratio = m.dynRange >= 15 ? 2.5 : 2, th = clamp(m.speechDb - 6, -50, -6);
     const mbc = {}; for (let b = 1; b <= 4; b++) { mbc['Threshold ' + b] = norm('Multiband Compressor', 'Threshold ' + b, th); mbc['Ratio ' + b] = norm('Multiband Compressor', 'Ratio ' + b, ratio); }
     const ov = overlaps('comp');
-    s.push({ id: 'comp', title: 'Ratakan volume bicara', detail: ov ? 'Pelan-kerasnya cukup jauh, tapi klip sudah punya kompresor sendiri — nyalakan kalau efek klip dilepas.' : 'Pelan-kerasnya cukup jauh.', tech: 'MBC ' + ratio + ':1 @ ' + r1(th) + ' dBFS; dyn ' + r1(m.dynRange) + ' dB', on: !ov, mbc, thDb: th, ratio, overlap: 'comp' });
+    s.push({ id: 'comp', title: 'Ratakan volume bicara', detail: ov ? 'Pelan-kerasnya cukup jauh, tapi klipnya sudah punya pengatur volume sendiri. Nyalakan kalau efek klip dilepas.' : 'Pelan-kerasnya cukup jauh.', tech: 'MBC ' + ratio + ':1 @ ' + r1(th) + ' dBFS; dyn ' + r1(m.dynRange) + ' dB', on: !ov, mbc, thDb: th, ratio, overlap: 'comp' });
   }
   if (tilt.sib > -16) {
     const th = tilt.sib > -12 ? -36 : -30, ov = overlaps('deess');
-    s.push({ id: 'deess', title: 'Jinakkan bunyi "s" yang tajam', detail: ov ? 'Klip sudah punya DeEsser sendiri.' : 'Bunyi s/sy cukup menusuk.', tech: 'DeEsser ' + th + ' dB @ 6.5 kHz; sib ' + r1(tilt.sib) + ' dB', on: !ov, overlap: 'deess',
+    s.push({ id: 'deess', title: 'Jinakkan bunyi "s" yang tajam', detail: ov ? 'Klipnya sudah punya penjinak bunyi "s" sendiri.' : 'Bunyi s/sy cukup menusuk.', tech: 'DeEsser ' + th + ' dB @ 6.5 kHz; sib ' + r1(tilt.sib) + ' dB', on: !ov, overlap: 'deess',
       fx: { name: 'DeEsser', params: { 'Threshold': norm('DeEsser', 'Threshold', th), 'Center Frequency': norm('DeEsser', 'Center Frequency', 6500) } } });
   }
   const hum = Math.max(m.hum50 || 0, m.hum60 || 0);
   if (hum > 6) {
     const base = (m.hum50 || 0) >= (m.hum60 || 0) ? 50 : 60, ov = overlaps('hum');
-    s.push({ id: 'hum', title: 'Hapus dengung listrik', detail: ov ? 'Klip sudah punya DeHummer sendiri.' : 'Ada bunyi "nging" dari listrik.', tech: 'DeHummer ' + base + ' Hz; ' + r1(hum) + ' dB', on: !ov, overlap: 'hum',
+    s.push({ id: 'hum', title: 'Hapus dengung listrik', detail: ov ? 'Klipnya sudah punya penghapus dengung sendiri.' : 'Ada bunyi "nging" dari listrik.', tech: 'DeHummer ' + base + ' Hz; ' + r1(hum) + ' dB', on: !ov, overlap: 'hum',
       fx: { name: 'DeHummer', params: { 'Harmonic Base Frequency': norm('DeHummer', 'Harmonic Base Frequency', base), 'Num Harmonics': norm('DeHummer', 'Num Harmonics', 4) } } });
   }
   const diff = -24 - m.speechDb;
@@ -85,7 +85,7 @@ function trackSuggestions(t, info) {
   // Peringatan
   if (m.clips > 0) s.push({ id: 'clip', kind: 'warn', title: 'Ada suara pecah', detail: 'Bagian yang pecah tidak bisa diperbaiki efek. Kalau ada, pakai rekaman cadangan.', tech: m.clips + ' sampel clipping' });
   if (t.foreign && t.foreign.length) s.push({ id: 'foreign', kind: 'warn', title: 'Ada ' + t.foreign.length + ' klip non-mic di sini', detail: 'Klip seperti ' + t.foreign.slice(0, 2).join(', ') + ' ikut kena efek dialog. Sebaiknya pindah ke track SFX.' });
-  if (m.snr < 20) s.push({ id: 'noisy', kind: 'warn', title: 'Noise cukup tinggi', detail: 'Pembersih noise di submix otomatis dinaikkan.', tech: 'SNR ' + Math.round(m.snr) + ' dB' });
+  if (m.snr < 20) s.push({ id: 'noisy', kind: 'warn', title: 'Noise cukup tinggi', detail: 'Pembersih noise otomatis dinaikkan.', tech: 'SNR ' + Math.round(m.snr) + ' dB' });
   return s;
 }
 
@@ -111,7 +111,7 @@ function advise(analysis, info, types) {
     const lvl = amt === REF_DENOISE ? null : amt <= 15 ? 'sedikit lebih kuat' : amt <= 25 ? 'lebih kuat' : 'jauh lebih kuat';
     if (lvl) global.push({ id: 'denoise', title: 'Bersihkan noise ' + lvl, detail: 'Disesuaikan dengan mic yang paling berisik.', tech: 'DeNoise ' + amt + '% (ref ' + REF_DENOISE + '%); SNR min ' + r1(snr) + ' dB', on: true, denoise: amt });
   }
-  global.push({ id: 'ceiling', title: 'Master lebih keras', detail: 'Cocok untuk YouTube / medsos. Matikan untuk tetap pakai setelan referensi.', tech: 'ceiling −1 dB (ref ' + REF_CEILING + ' dB)', on: false, ceiling: -1 });
+  global.push({ id: 'ceiling', title: 'Volume akhir lebih keras', detail: 'Cocok untuk YouTube / medsos. Biarkan mati untuk volume standar.', tech: 'ceiling −1 dB (ref ' + REF_CEILING + ' dB)', on: false, ceiling: -1 });
   // peringatan global
   const warns = [];
   for (const d of analysis.duplicates || []) warns.push({ title: 'A' + (d.a + 1) + ' dan A' + (d.b + 1) + ' berisi suara yang sama', detail: 'Kalau dua-duanya nyala, suara jadi dobel. Pakai salah satu saja.' });

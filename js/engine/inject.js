@@ -147,7 +147,7 @@ function inject(xml, T, opts) {
     ag = ag.replace(/(<MasterTrack ObjectRef="\d+"\/>\n)/, '$1\t\t<SubMixTracks Version="1">\n\t\t\t<SubMixTrack Index="0" ObjectRef="' + subId + '"/>\n\t\t</SubMixTracks>\n');
     ag = ag.replace(/<NextTrackID>\d+<\/NextTrackID>/, '<NextTrackID>' + (subTrackId + 1) + '</NextTrackID>');
     changes.set(agId, ag);
-    report.push('Submix Dialog dibuat');
+    report.push('Gabungan suara mic dibuat');
     for (const u of micUids) changes.set(u, withAssign(doc.get(u), subTrackId));
     for (const u of micUids) mInl = mInl.replace(new RegExp('\\t\\t\\t<Source Index="\\d+" ObjectURef="' + u + '"/>\\n'), '');
     mInl = mInl.replace(/(\t\t<\/Sources>)/, '\t\t\t<Source Index="0" ObjectRef="' + subId + '"/>\n$1');
@@ -177,7 +177,7 @@ function inject(xml, T, opts) {
     const backUids = trackUids.filter(u => !micSet.has(u) && (assignOf(doc.get(u)) === subTrackId || before.includes(u)) && !msrc.includes(u));
     for (const u of backUids) mInl = mInl.replace(/(\t\t<\/Sources>)/, '\t\t\t<Source Index="0" ObjectURef="' + u + '"/>\n$1');
     if (!msrc.includes(subId)) mInl = mInl.replace(/(\t\t<\/Sources>)/, '\t\t\t<Source Index="0" ObjectRef="' + subId + '"/>\n$1');
-    report.push('Submix yang sudah ada dipakai ulang' + (moved ? '; ' + moved + ' track dipindah ke submix' : '') + (back ? '; ' + back + ' track dikembalikan ke Master' : ''));
+    report.push('Gabungan suara mic diperbarui' + (moved ? '; ' + moved + ' track ditambahkan' : '') + (back ? '; ' + back + ' track dikeluarkan' : ''));
     // DeNoise
     const chainId = /<Components ObjectRef="(\d+)"/.exec(subStr)[1];
     const dn = findFilter(doc, componentsOf(doc.get(chainId)), MATCH.denoise);
@@ -185,13 +185,13 @@ function inject(xml, T, opts) {
       setFilterParams(doc, dn, { Amount: wantDenoise }, changes);
       const pb = patchBlob('denoise', doc.get(dn), doc.x, wantDenoise);
       if (pb) changes.set(dn, pb);
-      report.push(pb ? 'Pembersih noise submix disetel ulang' : 'Pembersih noise: blok internal tidak dikenali, nilai mungkin tidak berubah');
+      report.push(pb ? 'Pembersih noise disetel' : 'Pembersih noise tidak bisa disetel; cek manual');
     }
-    else report.push('Submix ini tidak punya DeNoise — hanya routing yang diperbarui');
+    else report.push('Pembersih noise tidak ditemukan; hanya gabungan suara yang diperbarui');
   }
   mInl = mInl.replace(/<Sources Version="1">[\s\S]*?<\/Sources>/, s => reindex(s, 'Source'));
   changes.set(mInletId, mInl);
-  report.push(micUids.length + ' track Mic masuk submix');
+  report.push(micUids.length + ' mic digabung');
 
   // ---------- buang efek track lama (QE tidak bisa mencopot efek track)
   // Sisakan `keep` efek terbaru (ID komponen terbesar = yang baru dipasang AudioFX).
@@ -206,7 +206,7 @@ function inject(xml, T, opts) {
     const cid = r => +((/<\/Params>\s*<ID>(\d+)<\/ID>/.exec(doc.get(r)) || /<ID>(\d+)<\/ID>/.exec(doc.get(r)) || [0, 0])[1]);
     const keepSet = new Set(filters.slice().sort((x, y) => cid(y) - cid(x)).slice(0, tr.keep));
     changes.set(m[1], setComponents(chain, ids.filter(r => doc.tagOf(r) !== 'AudioFilterComponent' || keepSet.has(r))));
-    report.push('A' + (tr.index + 1) + ': ' + (filters.length - tr.keep) + ' efek track lama dibuang');
+    report.push('A' + (tr.index + 1) + ': setelan lama dibersihkan');
   }
 
   // ---------- Hard Limiter Master
@@ -215,13 +215,13 @@ function inject(xml, T, opts) {
   const existing = componentsOf(mChain);
   const lim = findFilter(doc, existing, MATCH.limiter);
   const refLim = tplValues(T.filters.limiter);
-  if (opts.limiter === false) report.push('Hard Limiter Master dilewati');
+  if (opts.limiter === false) report.push('Pengaman suara pecah dilewati');
   else if (lim) {
     const want = { 'Maximum Amplitude': opts.limiterParams && opts.limiterParams['Maximum Amplitude'] != null ? opts.limiterParams['Maximum Amplitude'] : refLim['Maximum Amplitude'] };
     setFilterParams(doc, lim, want, changes);
     const pb = patchBlob('limiter', doc.get(lim), doc.x, want['Maximum Amplitude']);
     if (pb) changes.set(lim, pb);
-    report.push(pb ? 'Hard Limiter Master disetel ulang' : 'Hard Limiter: blok internal tidak dikenali, batas mungkin tidak berubah');
+    report.push(pb ? 'Pengaman suara pecah disetel' : 'Pengaman suara pecah tidak bisa disetel; cek manual');
   } else {
     const f = T.filters.limiter;
     const c = cloneObjects({ rootId: f.rootId, order: Object.keys(f.objects), objects: f.objects }, ctx);
@@ -232,7 +232,7 @@ function inject(xml, T, opts) {
     newObjs.push(...objs);
     mChain = setComponents(mChain, [c.root, ...existing]);
     changes.set(mChainId, mChain);
-    report.push('Hard Limiter dipasang di Master');
+    report.push('Pengaman suara pecah dipasang');
   }
 
   doc.replaceMany(changes);

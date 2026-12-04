@@ -81,7 +81,7 @@ function afxApplyTrackFx(planJson, seqId) {
     var log = [], tech = [];
     for (var i = 0; i < plan.length; i++) {
       var p = plan[i], T = 'A' + (p.index + 1);
-      if (p.stripClip) { var sc = afxStripClipFx(p.index); log.push(T + ': efek klip lama dilepas dari ' + sc.clips + ' klip'); tech.push(T + ' strip clip fx ' + sc.fx); }
+      if (p.stripClip) { var sc = afxStripClipFx(p.index); log.push(T + ': efek lama dilepas dari ' + sc.clips + ' klip'); tech.push(T + ' strip clip fx ' + sc.fx); }
       if (!p.effects || !p.effects.length) continue;
       var added = 0;
       for (var j = 0; j < p.effects.length; j++) {
@@ -99,7 +99,7 @@ function afxApplyTrackFx(planJson, seqId) {
         if (comp) added++;
         tech.push(T + ': ' + e.name + ' slot ' + (e.slot + 1) + ', ' + nSet + ' param' + (miss.length ? ', gagal: ' + miss.join(', ') : '') + (comp ? '' : ' [komponen tidak terbaca]'));
       }
-      log.push(T + ': ' + (p.replace ? 'efek track diganti' : 'efek track dipasang') + ' (' + added + ' efek)');
+      log.push(T + ': ' + (p.replace ? 'setelan suara diganti' : 'setelan suara dipasang'));
     }
     return afxOk({ log: log, tech: tech });
   } catch (e) { return afxErr(e); }
