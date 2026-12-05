@@ -38,6 +38,11 @@
       <p id="seqHint" class="muted small">Analisis mendengarkan tiap track lalu menyarankan setelan. Belum ada yang berubah sampai kamu klik Terapkan.</p>
     </section>
 
+    <section class="card hidden" id="busCard">
+      <h2>Pengaturan suara</h2>
+      <div id="globalList"></div>
+    </section>
+
     <section class="card hidden" id="warnCard">
       <h2>Perlu diperhatikan</h2>
       <div id="warnList"></div>
@@ -48,9 +53,13 @@
       <div id="trackList" class="tracks"><p class="muted small">Buka sequence lalu klik Muat ulang.</p></div>
     </section>
 
-    <section class="card hidden" id="busCard">
-      <h2>Sentuhan akhir</h2>
-      <div id="globalList"></div>
+    <section class="card hidden" id="partCard">
+      <h2>Bagian terpilih</h2>
+      <p id="partInfo" class="muted small">Ada bagian yang suaranya masih kurang pas? Pilih klipnya di timeline (Shift untuk beberapa); pengaturannya muncul di sini otomatis.</p>
+      <div id="partBody" class="hidden">
+        <div id="partSliders"></div>
+        <div class="row gap"><button id="partApply" class="primary-btn">Terapkan ke bagian ini</button><button id="partReset" class="ghost-btn">Kembalikan</button></div>
+      </div>
     </section>
 
     <section class="card apply">

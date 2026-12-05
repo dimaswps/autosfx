@@ -57,6 +57,40 @@ function pickWindows(track, n = NWIN, len = WIN) {
   return out;
 }
 
+// Statistik warna suara dari frame bicara: rata-rata 1/3 oktaf (LTAS), level pita kompresor per frame, sibilance
+const XO = [150, 1000, 5000]; // batas pita kompresor multiband
+function toneStats(frames, sr) {
+  const avg = D.avgSpectrum(frames);
+  const ltas = D.thirds(avg, sr);
+  const edges = [40, ...XO, Math.min(16000, sr / 2 - 100)];
+  const bandsPer = [[], [], [], []], sibPer = [], vocPer = [];
+  for (const f of frames) {
+    for (let b = 0; b < 4; b++) bandsPer[b].push(D.bandDb(f.ps, sr, edges[b], edges[b + 1]));
+    sibPer.push(D.bandDb(f.ps, sr, 4500, 10000)); vocPer.push(D.bandDb(f.ps, sr, 300, 3000));
+  }
+  const bands = bandsPer.map(v => ({ med: D.pct(v, 0.5), p90: D.pct(v, 0.9), p10: D.pct(v, 0.1) }));
+  // frame berdesis = sib jauh di atas vokal; puncak frekuensinya
+  const sibIdx = sibPer.map((v, i) => v - vocPer[i]).map((d, i) => [d, i]).sort((x, y) => y[0] - x[0]);
+  const top = sibIdx.slice(0, Math.max(3, Math.floor(frames.length * 0.08))).map(([, i]) => frames[i]);
+  const ts = D.avgSpectrum(top), df = sr / D.N;
+  let pk = 0, pf = 6500; for (let k = Math.ceil(4500 / df); k <= Math.min(ts.length - 1, Math.floor(10000 / df)); k++) { const v = ts[k] + ts[k - 1] + ts[k + 1]; if (v > pk) { pk = v; pf = k * df; } }
+  const step = Math.max(1, Math.floor(frames.length / 400));
+  const frameThirds = []; for (let i = 0; i < frames.length; i += step) frameThirds.push(D.thirds(frames[i].ps, sr).map(v => Math.round(v * 10) / 10));
+  return {
+    ltas, bands, frameThirds,
+    sib: { freq: Math.round(pf), p90: D.pct(sibPer, 0.9), med: D.pct(sibPer, 0.5), ratioP95: D.pct(sibPer.map((v, i) => v - vocPer[i]), 0.95) },
+    voice: { med: D.pct(vocPer, 0.5), p90: D.pct(vocPer, 0.9) },
+  };
+}
+
+function scaleWin(r, g) {
+  const lin = Math.pow(10, g / 10);
+  r.envDb = r.envDb.map(v => v + g); r.fullDb = r.fullDb.map(v => v + g); r.noiseDb += g;
+  r.lufsBlocks = r.lufsBlocks.map(v => v + g); r.peak *= Math.pow(10, g / 20);
+  r.env = r.env.map(v => v * Math.pow(10, g / 20));
+  for (const f of r.frames) { f.e += g; for (let k = 0; k < f.ps.length; k++) f.ps[k] *= lin; }
+}
+
 // ---------- analisis satu track ----------
 function analyzeTrack(track, onProgress) {
   const wins = pickWindows(track);
@@ -72,7 +106,9 @@ function analyzeTrack(track, onProgress) {
     try {
       const a = readWindow(w.clip.path, w.src, WIN);
       nch = Math.max(nch, a.channels.length);
-      per.push(a.channels.map(ch => D.analyzeWindow(ch, a.sr)));
+      // volume klip (diatur editor) diterapkan supaya ukuran = yang benar-benar terdengar
+      const g = w.clip.volDb == null ? 0 : Math.max(-60, Math.min(15, w.clip.volDb));
+      per.push(a.channels.map(ch => { const r = D.analyzeWindow(ch, a.sr); if (g) scaleWin(r, g); return r; }));
       sr = Math.min(a.sr, 48000);
     } catch (e) { res.errors.push(path.basename(w.clip.path) + ': ' + e.message); }
     if (onProgress) onProgress((i + 1) / wins.length);
@@ -94,6 +130,17 @@ function analyzeTrack(track, onProgress) {
     const quietSp = D.avgSpectrum(frames.filter(f => f.e <= quietT));
     const L = loudSp ? D.bandLevels(loudSp, sr) : null;
     const activeEnv = envDb.filter(v => v > noise + 10);
+    // --- ukuran untuk penyetelan adaptif (hanya frame bicara aktif) ---
+    const nf = D.pct(fe, 0.1), topF = D.pct(fe, 0.97);
+    const sp = frames.filter(f => f.e > nf + 12 && f.e > topF - 22);
+    const tone = sp.length >= 8 ? toneStats(sp, sr) : null;
+    if (tone) { const qf = frames.filter(f => f.e <= D.pct(fe, 0.15)); const qs = qf.length ? D.avgSpectrum(qf) : null; tone.noise = qs ? D.thirds(qs, sr) : null; }
+    const blocks = [].concat(...ws.map(w => w.lufsBlocks || []));
+    const L1 = D.gatedLoudness(blocks);
+    // sebaran loudness per 1 detik (rata-rata 10 blok 400 ms)
+    const st = [];
+    for (const w of ws) { const b = w.lufsBlocks || []; for (let i = 0; i + 10 <= b.length; i += 5) { const m = 10 * Math.log10(b.slice(i, i + 10).reduce((z, l) => z + Math.pow(10, l / 10), 0) / 10); if (m > L1.lufs - 10) st.push(m); /* hanya suara pemilik mic */ } }
+    const f0 = [].concat(...ws.map(w => w.f0 || [])).sort((x, y) => x - y);
     chans.push({
       ch: c + 1,
       peakDb: 20 * Math.log10(Math.max(...ws.map(w => w.peak)) + 1e-9),
@@ -113,6 +160,9 @@ function analyzeTrack(track, onProgress) {
       hum60: quietSp ? D.humProminence(quietSp, sr, 60) : 0,
       lef: active.length ? active.reduce((s, w) => s + w.lef, 0) / active.length : 0,
       centVar: active.length ? active.reduce((s, w) => s + w.centVar, 0) / active.length : 0,
+      volApplied: true, lufs: L1.lufs, lra: st.length > 4 ? D.pct(st, 0.95) - D.pct(st, 0.1) : 0,
+      f0: f0.length > 20 ? { med: f0[f0.length >> 1], lo: f0[Math.floor(f0.length * 0.1)], n: f0.length } : null,
+      tone,
       winSpeech: ws.map(w => w.mod), winLevel: ws.map(w => D.pct(w.envDb, 0.9)), winNoise: ws.map(w => w.noiseDb), winLef: ws.map(w => w.lef), med,
     });
   }
@@ -166,6 +216,44 @@ function comparePair(info, ra, rb) {
   return { env: med(env), wave: med(wave), n: env.length };
 }
 
+// Bagian bicara di track ini yang terjadi saat semua mic jangkar diam.
+// Mic kamera "cadangan" hanya berbunyi saat orang ber-mic bicara (rasio kecil);
+// mic wireless orang lain yang masuk kamera punya banyak bicara sendiri (rasio besar).
+function ownSpeech(info, r, anchors, n = 8, len = 6) {
+  const T = info.tracks[r.index], cand = [];
+  for (const c of T.clips) { if (c.path && c.end - c.start >= len + 1) cand.push([c.start + (c.end - c.start) / 2 - len / 2, c]); }
+  if (!cand.length) return null;
+  const pick = []; for (let k = 0; k < Math.min(n, cand.length); k++) pick.push(cand[Math.floor((k + 0.5) * cand.length / Math.min(n, cand.length))]);
+  const envOf = (tr, c, t) => { const w = readWindow(c.path, c.inPoint + (t - c.start), len); const x = w.channels[(tr.mainCh || 1) - 1] || w.channels[0]; return x && x.length > 4000 ? D.analyzeWindow(x, w.sr, { lite: true }).envDb : null; };
+  const wins = [], all = { self: [] };
+  for (const [t, c] of pick) {
+    try {
+      const e = envOf(r, c, t); if (!e) continue;
+      const others = [];
+      for (const a of anchors) {
+        const A = info.tracks[a.index], ca = clipAt(A, t), cb = clipAt(A, t + len);
+        if (!ca || !ca.path || ca !== cb) continue;
+        try { const ea = envOf(a, ca, t); if (ea) { others.push([a.index, ea]); (all[a.index] = all[a.index] || []).push(...ea); } } catch (e2) { /* lewati */ }
+      }
+      all.self.push(...e); wins.push([e, others]);
+    } catch (e1) { /* lewati jendela */ }
+  }
+  if (wins.length < 2) return null;
+  const p95 = v => { const s = v.slice().sort((x, y) => x - y); return s[Math.floor(s.length * 0.95)]; };
+  const ref = {}; for (const k in all) ref[k] = p95(all[k]);
+  let act = 0, own = 0;
+  for (const [e, others] of wins) {
+    for (let i = 3; i < e.length - 3; i++) {
+      if (e[i] < ref.self - 12) continue;
+      act++;
+      let talk = false;
+      for (const [k, ea] of others) { for (let j = i - 3; j <= i + 3 && !talk; j++) if (ea[j] > ref[k] - 12) talk = true; if (talk) break; }
+      if (!talk) own++;
+    }
+  }
+  return act > 200 ? +(own / act).toFixed(2) : null;
+}
+
 function pairTodo(results) {
   const live = results.filter(r => r.main);
   // jangkar: mic yang jelas (nama alat rekam mic, atau ciri mic dekat yang kuat)
@@ -197,7 +285,14 @@ function classifyAll(info, results, onProgress, pairsPre) {
       why = r.dialogCorr === null ? 'tidak ada waktu yang tumpang tindih dengan track mic' : (dialog ? 'irama suaranya cocok dengan track mic (' + r.dialogCorr.toFixed(2) + ')' : 'irama suaranya tidak cocok dengan track mic');
     } else { dialog = looksSpeech(m); why = dialog ? 'pola bicara (tanpa track mic pembanding)' : 'tidak ada pola bicara'; }
 
-    if (dialog) r.label = isClose(m) ? 'mic' : 'mic-far';
+    if (dialog && !isClose(m) && anchors.length && !anchors.includes(r)) {
+      // tiap channel bisa berisi orang berbeda (mis. 2 mic wireless masuk kamera) -> ambil yang tertinggi
+      r.ownSpeech = null;
+      for (let ch = 1; ch <= 2; ch++) { try { const v = ownSpeech(info, Object.assign({}, r, { mainCh: ch }), anchors); if (v !== null && (r.ownSpeech === null || v > r.ownSpeech)) r.ownSpeech = v; } catch (e) { /* lewati */ } }
+      if (r.ownSpeech !== null && r.ownSpeech >= 0.08) { r.closeByOwn = true; why = 'ada suara orang yang tidak terekam di mic lain (' + Math.round(r.ownSpeech * 100) + '%)'; }
+      else if (r.ownSpeech !== null) why += '; suaranya selalu sudah ada di mic lain (' + Math.round(r.ownSpeech * 100) + '%)';
+    }
+    if (dialog) r.label = isClose(m) || r.closeByOwn ? 'mic' : 'mic-far';
     else if (r.nameGuess === 'music' || (r.avgClipSec >= 15 && m.activeRatio > 0.7 && r.nameGuess !== 'sfx')) r.label = 'music';
     else r.label = 'sfx';
     if (r.nameGuess === 'mic' && r.label === 'mic-far') why += '; tapi suaranya terdengar jauh/berisik';
@@ -221,6 +316,46 @@ function classifyAll(info, results, onProgress, pairsPre) {
   // 2) sumber dobel (sinyal listrik sama) di antara track dialog
   const duplicates = pairs.filter(p => p.wave !== null && p.wave >= 0.6 && ['mic', 'mic-far'].includes(results[p.a].label) && ['mic', 'mic-far'].includes(results[p.b].label));
   return { pairs, duplicates, anchors: anchors.map(a => a.index) };
+}
+
+// ---------- pindai per klip (koreksi per bagian) ----------
+// Untuk tiap klip mic: warna suara (badan/tengah/kejelasan/atas) & loudness bagian bicara, dibanding rata-rata track.
+const PART_BANDS = { body: [150, 400], mid: [400, 1500], pres: [2000, 5000], air: [5000, 10000] };
+function scanClips(track, res) {
+  if (!res.main) return null;
+  const ch = (res.mainCh || 1) - 1, out = [];
+  const trackSpeech = res.main.speechDb;
+  track.clips.forEach((c, i) => {
+    const dur = c.end - c.start;
+    if (!c.path || dur < 1.0) return;
+    const len = Math.min(3, dur - 0.2);
+    // klip panjang diukur di dua titik supaya tidak tergantung satu kata
+    const starts = dur >= 7 ? [dur * 0.3 - len / 2, dur * 0.7 - len / 2] : [(dur - len) / 2];
+    try {
+      const g = c.volDb == null ? 0 : Math.max(-60, Math.min(15, c.volDb));
+      let sp = [], env = [], blocks = [], wsr = 48000;
+      for (const st of starts) {
+        const a = readWindow(c.path, c.inPoint + st, len), x = a.channels[ch] || a.channels[0];
+        if (!x || x.length < 8192) continue;
+        const w = D.analyzeWindow(x, a.sr, { lite: true }); wsr = w.sr;
+        if (g) scaleWin(w, g);
+        const top = Math.max(...w.frames.map(f => f.e));
+        sp = sp.concat(w.frames.filter(f => f.e > top - 20 && f.e > res.main.noiseDb + 15));
+        env = env.concat(w.envDb); blocks = blocks.concat(w.lufsBlocks);
+      }
+      if (!env.length) return;
+      const sp90 = D.pct(env, 0.9);
+      const active = sp.length >= 6 && sp90 > trackSpeech - 8; // pemilik mic sedang bicara (bukan bocoran)
+      const r = { i, start: c.start, end: c.end, active, speech: +sp90.toFixed(1), n: sp.length };
+      if (active) {
+        const avg = D.avgSpectrum(sp);
+        for (const [k, [lo, hi]] of Object.entries(PART_BANDS)) r[k] = +D.bandDb(avg, wsr, lo, hi).toFixed(1);
+        r.lufs = +D.gatedLoudness(blocks).lufs.toFixed(1);
+      }
+      out.push(r);
+    } catch (e) { /* lewati klip yang tidak terbaca */ }
+  });
+  return out;
 }
 
 function analyzeSequence(info, onProgress) {
@@ -255,7 +390,15 @@ async function analyzeSequenceAsync(info, onProgress, tick) {
     pairs.push({ a: x.index, b: y.index, env: c.env, wave: c.wave });
   }
   const cls = classifyAll(info, results, null, pairs);
+  // pindai per klip untuk track mic
+  const hasClose = results.some(r => r.label === 'mic');
+  const mics = results.filter(r => r.label === 'mic' || (!hasClose && r.label === 'mic-far'));
+  for (let k = 0; k < mics.length; k++) {
+    if (onProgress) onProgress(0.99, 'Memeriksa tiap bagian A' + (mics[k].index + 1));
+    await tick();
+    mics[k].parts = scanClips(info.tracks[mics[k].index], mics[k]);
+  }
   return { tracks: results, duplicates: cls.duplicates, pairs: cls.pairs, anchors: cls.anchors };
 }
 
-module.exports = { analyzeSequenceAsync, analyzeSequence, analyzeTrack, guessFromName, pickWindows };
+module.exports = { ownSpeech, scanClips, XO, toneStats, analyzeSequenceAsync, analyzeSequence, analyzeTrack, guessFromName, pickWindows };

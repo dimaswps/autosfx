@@ -1,9 +1,11 @@
 // Injeksi submix Dialog + routing + Hard Limiter ke XML .prproj (Premiere 26.5).
 // inject(xml, templates, opts) -> { xml, report, mode }
-// opts: { sequenceId|sequenceName, micIndices:[0-based], submixParams:{ denoise:{Amount:0.07} }, limiterParams:{...}|null, limiter:false }
+// opts: { sequenceId|sequenceName, micIndices:[0-based], submixParams:{ denoise:{Amount}, peq:{...}, multiband:{...} } (nilai 0–1),
+//         limiterParams:{ 'Maximum Amplitude', 'Input Boost', ... }|null, limiter:false, trimTrackFx:[{index, keep}] }
 // Kalau sequence sudah punya submix, submix pertama dipakai ulang ("mode perbarui"):
 // routing semua track disusun ulang, DeNoise & batas Hard Limiter disetel ulang.
 const crypto = require('crypto');
+const { unit } = require('./calib.js');
 const { Doc, TplSource, tag, allRefs, cloneObjects, setParamXml, uuid, MATCH } = require('./prxml.js');
 
 function applyParamOverrides(objects, overrides) {
@@ -82,15 +84,41 @@ function readBlob(compStr, fullText) {
   return Buffer.from(fullText.slice(a, b), 'base64');
 }
 const writeBlob = (compStr, buf) => compStr.replace(OPQ, '<OpaqueData Encoding="base64" BinaryHash="' + blobHash(buf.length) + '">' + buf.toString('base64') + '</OpaqueData>');
-const BLOB = {
-  // DeNoise: float32 LE di offset 12 = Amount (0..1)
-  denoise(buf, v) { if (buf.length < 16 || buf.slice(1, 8).toString('latin1') !== ' nafetS') return null; const b = Buffer.from(buf); b.writeFloatLE(v, 12); return b; },
-  // Hard Limiter: XML prop.map, ParamList float pertama = Maximum Amplitude (ternormalisasi)
-  limiter(buf, v) { const t = buf.toString('latin1'); const r = /(<key>ParamList<\/key>\s*<array>\s*<array\.type><float\/><\/array\.type>\s*<float>)[^<]*(<\/float>)/; if (!r.test(t)) return null; return Buffer.from(t.replace(r, '$1' + (+v.toFixed(8)) + '$2'), 'latin1'); },
-};
-function patchBlob(kind, compStr, fullText, v) {
+// Nilai di blok = parameter ke-(i+1) dalam urutan <Param Index>. Dua format:
+//  - biner ' nafetS' (DeNoise: 0–1; Multiband Compressor: satuan asli), float32 LE mulai offset 12
+//  - XML prop.map dengan ParamList berisi nilai ternormalisasi (PEQ, Dynamics, Hard Limiter)
+const FXNAME = { peq: 'Parametric Equalizer', multiband: 'Multiband Compressor', denoise: 'DeNoise', limiter: 'Hard Limiter', dynamics: 'Dynamics Processing', deesser: 'DeEsser', dehummer: 'DeHummer' };
+const KEYOF = Object.fromEntries(Object.entries(FXNAME).map(([k, v]) => [v, k]));
+const NAMES = {};
+function paramNames(T, key) {
+  if (NAMES[key]) return NAMES[key];
+  const f = T.filters[key], root = f.objects[f.rootId];
+  return (NAMES[key] = [...root.matchAll(/<Param Index="\d+" ObjectRef="(\d+)"/g)].map(m => tag(f.objects[m[1]], 'Name')));
+}
+// nama parameter langsung dari filter di dokumen (untuk efek yang tidak ada di templat)
+const docNames = (doc, compStr, changes) => [...compStr.matchAll(/<Param Index="\d+" ObjectRef="(\d+)"\/>/g)].map(m => tag((changes && changes.get(m[1])) || doc.get(m[1]), 'Name'));
+function patchValues(T, key, compStr, fullText, vals, names) {
   const buf = readBlob(compStr, fullText); if (!buf) return null;
-  const nb = BLOB[kind](buf, v); return nb ? writeBlob(compStr, nb) : null;
+  names = names || paramNames(T, key);
+  const idx = n => names.indexOf(n) - 1;
+  let nb;
+  if (buf.length >= 16 && buf.slice(1, 8).toString('latin1') === ' nafetS') {
+    // biner: DeNoise 0–1, efek lain (Multiband, DeEsser, DeHummer) satuan asli
+    nb = Buffer.from(buf); const cnt = buf.readUInt32LE(8);
+    for (const [n, v] of Object.entries(vals)) {
+      const i = idx(n); if (i < 0 || i >= cnt || 16 + 4 * i > buf.length) return null;
+      nb.writeFloatLE(key === 'denoise' ? v : unit(FXNAME[key], n, v), 12 + 4 * i);
+    }
+  } else {
+    const t = buf.toString('latin1');
+    const r = /(<key>ParamList<\/key>\s*<array>\s*<array\.type><float\/><\/array\.type>)([\s\S]*?)(<\/array>)/, m = r.exec(t);
+    if (!m) return null;
+    const fl = m[2].match(/<float>[^<]*<\/float>/g) || [];
+    for (const [n, v] of Object.entries(vals)) { const i = idx(n); if (i < 0 || i >= fl.length) return null; fl[i] = '<float>' + (+(+v).toFixed(8)) + '</float>'; }
+    let k = 0;
+    nb = Buffer.from(t.replace(r, (a, p, body, q) => p + body.replace(/<float>[^<]*<\/float>/g, () => fl[k++]) + q), 'latin1');
+  }
+  return writeBlob(compStr, nb);
 }
 
 function inject(xml, T, opts) {
@@ -115,6 +143,12 @@ function inject(xml, T, opts) {
   let mInl = doc.get(mInletId);
   const refDenoise = tplValues(T.filters.denoise).Amount;
   const wantDenoise = opts.submixParams && opts.submixParams.denoise && opts.submixParams.denoise.Amount != null ? opts.submixParams.denoise.Amount : refDenoise;
+  // nilai submix per efek (ternormalisasi); DeNoise selalu disetel
+  const subVals = key => {
+    const v = Object.assign({}, opts.submixParams && opts.submixParams[key] || {});
+    if (key === 'denoise') v.Amount = wantDenoise;
+    return Object.keys(v).length ? v : null;
+  };
   let subId, subTrackId, mode;
 
   if (!subRefs.length) {
@@ -130,12 +164,13 @@ function inject(xml, T, opts) {
     newObjs[iOf(subId)] = subStr;
     void TplSource;
 
-    const fxIds = (T.submixOrder || ['dynamics', 'multiband', 'peq', 'denoise']).map((key, i) => {
+    const fxIds = (opts.submixChain || T.submixOrder || ['dynamics', 'multiband', 'peq', 'denoise']).map((key, i) => {
       const f = T.filters[key];
       const c = cloneObjects({ rootId: f.rootId, order: Object.keys(f.objects), objects: f.objects }, ctx);
-      const objs = applyParamOverrides(c.objects, opts.submixParams && opts.submixParams[key]);
+      const vals = subVals(key);
+      const objs = applyParamOverrides(c.objects, vals);
       objs[0] = setComponentId(objs[0], 3 + i);
-      if (key === 'denoise') { const pb = patchBlob('denoise', objs[0], '', wantDenoise); if (!pb) throw new Error('blok DeNoise di templat tidak dikenali'); objs[0] = pb; }
+      if (vals) { const pb = patchValues(T, key, objs[0], '', vals); if (!pb) throw new Error('blok ' + key + ' di templat tidak dikenali'); objs[0] = pb; }
       newObjs.push(...objs);
       return c.root;
     });
@@ -178,16 +213,38 @@ function inject(xml, T, opts) {
     for (const u of backUids) mInl = mInl.replace(/(\t\t<\/Sources>)/, '\t\t\t<Source Index="0" ObjectURef="' + u + '"/>\n$1');
     if (!msrc.includes(subId)) mInl = mInl.replace(/(\t\t<\/Sources>)/, '\t\t\t<Source Index="0" ObjectRef="' + subId + '"/>\n$1');
     report.push('Gabungan suara mic diperbarui' + (moved ? '; ' + moved + ' track ditambahkan' : '') + (back ? '; ' + back + ' track dikeluarkan' : ''));
-    // DeNoise
+    // setel ulang efek submix (DeNoise, EQ, kompresor, dll.) — nilai efektif ada di blok internal
     const chainId = /<Components ObjectRef="(\d+)"/.exec(subStr)[1];
-    const dn = findFilter(doc, componentsOf(doc.get(chainId)), MATCH.denoise);
-    if (dn) {
-      setFilterParams(doc, dn, { Amount: wantDenoise }, changes);
-      const pb = patchBlob('denoise', doc.get(dn), doc.x, wantDenoise);
-      if (pb) changes.set(dn, pb);
-      report.push(pb ? 'Pembersih noise disetel' : 'Pembersih noise tidak bisa disetel; cek manual');
+    const subComps = componentsOf(doc.get(chainId));
+    let okN = 0, bad = [];
+    for (const key of Object.keys(MATCH)) {
+      if (key === 'limiter') continue;
+      const vals = subVals(key); if (!vals) continue;
+      const fid = findFilter(doc, subComps, MATCH[key]);
+      if (!fid) { if (key === 'denoise') report.push('Pembersih noise tidak ditemukan di gabungan suara'); continue; }
+      setFilterParams(doc, fid, vals, changes);
+      const pb = patchValues(T, key, changes.get(fid) || doc.get(fid), doc.x, vals);
+      if (pb) { changes.set(fid, pb); okN++; } else bad.push(key);
     }
-    else report.push('Pembersih noise tidak ditemukan; hanya gabungan suara yang diperbarui');
+    // efek yang dibutuhkan tapi belum ada di submix -> ditambahkan sesudah efek yang sudah ada
+    const missing = (opts.submixChain || []).filter(key => !findFilter(doc, subComps, MATCH[key]));
+    if (missing.length) {
+      const cidOf = r => +(((/<\/Params>\s*<ID>(\d+)<\/ID>/.exec(doc.get(r))) || /<ID>(\d+)<\/ID>/.exec(doc.get(r)) || [0, 0])[1]);
+      let nextCid = Math.max(2, ...subComps.map(cidOf)) + 1;
+      const added = missing.map(key => {
+        const f = T.filters[key], vals = subVals(key);
+        const c = cloneObjects({ rootId: f.rootId, order: Object.keys(f.objects), objects: f.objects }, ctx);
+        const objs = applyParamOverrides(c.objects, vals);
+        objs[0] = setComponentId(objs[0], nextCid++);
+        if (vals) { const pb = patchValues(T, key, objs[0], '', vals); if (!pb) throw new Error('blok ' + key + ' di templat tidak dikenali'); objs[0] = pb; }
+        newObjs.push(...objs);
+        return c.root;
+      });
+      const isF = r => doc.tagOf(r) === 'AudioFilterComponent';
+      const filt = subComps.filter(isF), rest = subComps.filter(r => !isF(r));
+      changes.set(chainId, setComponents(doc.get(chainId), [...filt, ...added, ...rest]));
+    }
+    report.push(bad.length ? 'Sebagian setelan gabungan suara tidak bisa disetel (' + bad.join(', ') + '); cek manual' : 'Setelan gabungan suara disesuaikan');
   }
   mInl = mInl.replace(/<Sources Version="1">[\s\S]*?<\/Sources>/, s => reindex(s, 'Source'));
   changes.set(mInletId, mInl);
@@ -209,6 +266,27 @@ function inject(xml, T, opts) {
     report.push('A' + (tr.index + 1) + ': setelan lama dibersihkan');
   }
 
+  // ---------- nilai efek track (QE setParamValue tidak tersimpan untuk efek track -> tulis langsung, termasuk blok internal)
+  for (const tr of opts.trackFxValues || []) {
+    const u = trackUids[tr.index]; if (!u) continue;
+    const t = changes.get(u) || doc.get(u);
+    const a = t.indexOf('<AudioTrack Version'), b = t.indexOf('</AudioTrack>', a);
+    const m = /<Components ObjectRef="(\d+)"/.exec(t.slice(a, b)); if (!m) continue;
+    const chain = changes.get(m[1]) || doc.get(m[1]);
+    const cid = r => +((/<\/Params>\s*<ID>(\d+)<\/ID>/.exec(doc.get(r)) || /<ID>(\d+)<\/ID>/.exec(doc.get(r)) || [0, 0])[1]);
+    const filters = componentsOf(chain).filter(r => doc.tagOf(r) === 'AudioFilterComponent');
+    let ok = 0; const bad = [];
+    for (const fx of tr.effects) {
+      const key = KEYOF[fx.name]; if (!key || !MATCH[key]) { bad.push(fx.name); continue; }
+      const cand = filters.filter(r => tag(doc.get(r), 'FilterMatchName') === MATCH[key]).sort((x, y) => cid(y) - cid(x));
+      if (!cand.length) { bad.push(fx.name); continue; }
+      const fid = cand[0], left = setFilterParams(doc, fid, fx.params, changes);
+      const pb = patchValues(T, key, changes.get(fid) || doc.get(fid), doc.x, fx.params, docNames(doc, doc.get(fid), changes));
+      if (pb && !left.length) { changes.set(fid, pb); ok++; } else { if (pb) changes.set(fid, pb); bad.push(fx.name + (left.length ? ' (' + left.join(', ') + ')' : '')); }
+    }
+    report.push('A' + (tr.index + 1) + ': ' + ok + ' efek disetel' + (bad.length ? '; gagal: ' + bad.join(', ') : ''));
+  }
+
   // ---------- Hard Limiter Master
   const mChainId = /<Components ObjectRef="(\d+)"/.exec(tag(master, 'AudioTrack'))[1];
   let mChain = doc.get(mChainId);
@@ -217,16 +295,16 @@ function inject(xml, T, opts) {
   const refLim = tplValues(T.filters.limiter);
   if (opts.limiter === false) report.push('Pengaman suara pecah dilewati');
   else if (lim) {
-    const want = { 'Maximum Amplitude': opts.limiterParams && opts.limiterParams['Maximum Amplitude'] != null ? opts.limiterParams['Maximum Amplitude'] : refLim['Maximum Amplitude'] };
+    const want = Object.assign({ 'Maximum Amplitude': refLim['Maximum Amplitude'] }, opts.limiterParams || {});
     setFilterParams(doc, lim, want, changes);
-    const pb = patchBlob('limiter', doc.get(lim), doc.x, want['Maximum Amplitude']);
+    const pb = patchValues(T, 'limiter', changes.get(lim) || doc.get(lim), doc.x, want);
     if (pb) changes.set(lim, pb);
     report.push(pb ? 'Pengaman suara pecah disetel' : 'Pengaman suara pecah tidak bisa disetel; cek manual');
   } else {
     const f = T.filters.limiter;
     const c = cloneObjects({ rootId: f.rootId, order: Object.keys(f.objects), objects: f.objects }, ctx);
     const objs = applyParamOverrides(c.objects, opts.limiterParams);
-    if (opts.limiterParams && opts.limiterParams['Maximum Amplitude'] != null) { const pb = patchBlob('limiter', objs[0], '', opts.limiterParams['Maximum Amplitude']); if (pb) objs[0] = pb; }
+    if (opts.limiterParams) { const pb = patchValues(T, 'limiter', objs[0], '', opts.limiterParams); if (pb) objs[0] = pb; }
     const ids = existing.map(r => +(((/<\/Params>\s*<ID>(\d+)<\/ID>/.exec(doc.get(r))) || /<ID>(\d+)<\/ID>/.exec(doc.get(r)) || [0, 0])[1]));
     objs[0] = setComponentId(objs[0], Math.max(2, ...ids) + 1);
     newObjs.push(...objs);

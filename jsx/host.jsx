@@ -34,8 +34,16 @@ function afxGetInfo() {
       for (var c = 0; c < cl.numItems; c++) {
         var it = cl[c], path = '', fxn = [];
         try { path = it.projectItem ? it.projectItem.getMediaPath() : ''; } catch (e1) { path = ''; }
-        try { for (var k0 = 0; k0 < it.components.numItems; k0++) { var dn = it.components[k0].displayName; if (!AFX_INTRINSIC[dn]) fxn.push(dn); } } catch (e3) { }
-        clips.push({ name: it.name, path: path, start: it.start.seconds, end: it.end.seconds, inPoint: it.inPoint.seconds, fx: fxn.length, fxNames: fxn });
+        var vol = null, ours = 0;
+        try {
+          for (var k0 = 0; k0 < it.components.numItems; k0++) {
+            var cp = it.components[k0], dn = cp.displayName;
+            if (afxIsOurs(cp)) ours = 1;
+            else if (!AFX_INTRINSIC[dn]) fxn.push(dn);
+            else if (dn === 'Volume' && vol === null) { for (var pi = 0; pi < cp.properties.numItems; pi++) { var pr = cp.properties[pi]; if (pr.displayName === 'Level') { var lv = pr.getValue(); if (typeof lv === 'number' && lv > 0) vol = 20 * Math.log(lv) / Math.LN10 + 15; } } }
+          }
+        } catch (e3) { }
+        clips.push({ name: it.name, path: path, start: it.start.seconds, end: it.end.seconds, inPoint: it.inPoint.seconds, fx: fxn.length, fxNames: fxn, volDb: vol, fix: ours });
       }
       var fx = [];
       try {
@@ -60,13 +68,15 @@ function afxStripTrackFx(index) {
   for (var i = list.length - 1; i >= 0; i--) list[i].remove();
   return list.length;
 }
+// EQ koreksi per bagian milik AudioFX tidak ikut dicopot (diurus afxSetClipEq)
 function afxStripClipFx(index) {
-  var n = 0, clips = 0, qt = afxQeTrack(index);
+  var n = 0, clips = 0, qt = afxQeTrack(index), dom = app.project.activeSequence.audioTracks[index].clips, ci = -1;
   for (var i = 0; i < qt.numItems; i++) {
     var it = qt.getItemAt(i);
     if (it.type !== 'Clip') continue;
-    var list = [];
-    for (var k = 0; k < it.numComponents; k++) { var c = it.getComponentAt(k); if (!AFX_INTRINSIC[c.name]) list.push(c); }
+    ci++;
+    var list = [], dc = dom[ci];
+    for (var k = 0; k < it.numComponents; k++) { var c = it.getComponentAt(k); if (!AFX_INTRINSIC[c.name] && !(dc && dc.components[k] && afxIsOurs(dc.components[k]))) list.push(c); }
     for (var j = list.length - 1; j >= 0; j--) list[j].remove();
     n += list.length; if (list.length) clips++;
   }
@@ -164,5 +174,62 @@ function afxOpen(path, seqId) {
     var s = seqId ? afxFindSeq(seqId) : null;
     if (s) app.project.openSequence(s.sequenceID);
     return afxOk({ path: app.project.path, sequence: s ? s.name : '' });
+  } catch (e) { return afxErr(e); }
+}
+
+/* ---------- koreksi per bagian (EQ di klip) ----------
+   EQ koreksi milik AudioFX ditandai LowGraphRange = 0 (parameter tampilan saja), supaya EQ klip buatan editor tidak tersentuh.
+   Nilai efek KLIP lewat DOM setValue tersimpan (beda dengan efek track). */
+function afxIsOurs(cp) {
+  if (cp.displayName !== 'Parametric Equalizer') return false;
+  var pr = cp.properties;
+  for (var p = pr.numItems - 1; p >= 0; p--) if (pr[p].displayName === 'LowGraphRange') return pr[p].getValue() < 0.5;
+  return false;
+}
+function afxClipPeq(clip) {
+  for (var c = 0; c < clip.components.numItems; c++) if (afxIsOurs(clip.components[c])) return { comp: clip.components[c], index: c };
+  return null;
+}
+function afxQeClipAt(qt, idx) {
+  var n = -1;
+  for (var i = 0; i < qt.numItems; i++) { var it = qt.getItemAt(i); if (it.type === 'Clip' && ++n === idx) return it; }
+  return null;
+}
+// list = [{track, idx, start, params:{nama: nilaiNorm} | null}]  (null = lepas koreksi)
+function afxSetClipEq(listJson, seqId) {
+  try {
+    var list = eval('(' + listJson + ')'), seq = app.project.activeSequence;
+    if (!seq || seq.sequenceID !== seqId) return afxErr('Sequence aktif berubah.');
+    app.enableQE();
+    var qs = qe.project.getActiveSequence(), fx = qe.project.getAudioEffectByName('Parametric Equalizer');
+    var set = 0, removed = 0, miss = 0;
+    for (var i = 0; i < list.length; i++) {
+      var L = list[i], clips = seq.audioTracks[L.track].clips, idx = L.idx, clip = clips[idx];
+      if (!clip || Math.abs(clip.start.seconds - L.start) > 0.02) { idx = -1; for (var k = 0; k < clips.numItems; k++) if (Math.abs(clips[k].start.seconds - L.start) < 0.02) { idx = k; break; } clip = idx >= 0 ? clips[idx] : null; }
+      if (!clip) { miss++; continue; }
+      var ours = afxClipPeq(clip);
+      if (!L.params) {
+        if (ours) { var qi = afxQeClipAt(qs.getAudioTrackAt(L.track), idx); if (qi) { var qc = qi.getComponentAt(ours.index); if (qc) { qc.remove(); removed++; } } }
+        continue;
+      }
+      if (!ours) { var q2 = afxQeClipAt(qs.getAudioTrackAt(L.track), idx); if (!q2) { miss++; continue; } q2.addAudioEffect(fx); clip = seq.audioTracks[L.track].clips[idx];
+        // EQ yang baru ditambah = PEQ terakhir di klip
+        for (var c = clip.components.numItems - 1; c >= 0; c--) if (clip.components[c].displayName === 'Parametric Equalizer') { ours = { comp: clip.components[c], index: c }; break; } }
+      if (!ours) { miss++; continue; }
+      var props = ours.comp.properties;
+      for (var p = 0; p < props.numItems; p++) { var nm = props[p].displayName; if (L.params.hasOwnProperty(nm)) props[p].setValue(L.params[nm], true); }
+      set++;
+    }
+    return afxOk({ set: set, removed: removed, miss: miss });
+  } catch (e) { return afxErr(e); }
+}
+// Klip audio yang sedang dipilih di timeline. getSelection() hampir 0 ms, aman dipanggil tiap detik.
+// idx = -1: afxSetClipEq mencari klipnya lewat waktu mulai.
+function afxGetSelection() {
+  try {
+    var seq = app.project.activeSequence; if (!seq) return afxOk({ sequenceID: '', clips: [] });
+    var sel = seq.getSelection(), out = [];
+    for (var i = 0; i < sel.length; i++) { var it = sel[i]; if (it.mediaType === 'Audio') out.push({ track: it.parentTrackIndex, idx: -1, start: it.start.seconds, end: it.end.seconds, name: it.name }); }
+    return afxOk({ sequenceID: seq.sequenceID, clips: out });
   } catch (e) { return afxErr(e); }
 }

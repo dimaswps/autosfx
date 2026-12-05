@@ -105,6 +105,7 @@ select.type:focus { outline: none; border-color: var(--accent); }
 .sg .t { font-weight: 600; }
 .sg .d { color: var(--muted); font-size: 11.5px; }
 .warn-ic { color: var(--ok); font-weight: 900; width: 13px; text-align: center; }
+.warn-ic.info { color: var(--accent); font-style: italic; }
 
 .chain { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 .chain-row { display: flex; gap: 8px; align-items: center; }
@@ -136,3 +137,13 @@ pre#log { white-space: pre-wrap; margin: 0; font: 12px/1.6 "Segoe UI", -apple-sy
 ::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; min-height: 40px; }
 ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: var(--scroll-hover); border-width: 2px; background-clip: padding-box; }
 ::-webkit-scrollbar-corner, ::-webkit-scrollbar-button { display: none; background: transparent; }
+.pill.done { color: var(--accent); background: rgba(123,142,247,.16); }
+/* geseran intensitas */
+.sg.slider { display: block; }
+.sg.slider .sl-head { display: flex; justify-content: space-between; align-items: baseline; }
+.sg.slider .v { font-size: 11.5px; font-weight: 700; color: var(--accent); }
+.sg.slider .sl-row { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; }
+.sg.slider .lab { font-size: 10.5px; color: var(--muted); }
+.sg.slider input[type=range] { -webkit-appearance: none; flex: 1; height: 4px; border-radius: 99px; background: var(--scroll); outline: none; margin: 0; }
+.sg.slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); cursor: pointer; box-shadow: 0 0 0 1px var(--accent); }
+.sg.slider input[type=range]:focus::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(123,142,247,.35); }

@@ -7,6 +7,8 @@ const MATCH = {
   peq: '8edcd326-33de-4a4d-985b-f1bf48ed1427',
   denoise: 'c6762838-e451-4d22-9c90-b0eaa734605a',
   limiter: 'e0b23f05-f1a7-4ef7-9b50-7ec3e3002058',
+  deesser: 'ffbe710f-cd69-4139-ad26-65603616d9d4',
+  dehummer: '25f78adc-442b-4221-8a59-d19d3bf14687',
 };
 
 function uuid() { return crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.randomBytes(1)[0] & 15 >> c / 4).toString(16)); }

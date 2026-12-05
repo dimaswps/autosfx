@@ -24,11 +24,26 @@ const hannCache = {};
 function hann(n) { return hannCache[n] || (hannCache[n] = Float32Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)))); }
 
 // Biquad RBJ
-function biquad(type, f, sr, q = 0.7071) {
-  const w = 2 * Math.PI * f / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * q);
-  let b0, b1, b2; const a0 = 1 + al, a1 = -2 * cs, a2 = 1 - al;
-  if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; }
+function biquad(type, f, sr, q = 0.7071, gainDb = 0) {
+  const w = 2 * Math.PI * f / sr, cs = Math.cos(w), sn = Math.sin(w), al = sn / (2 * q), A = Math.pow(10, gainDb / 40);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'hs' || type === 'ls') {
+    const sq = 2 * Math.sqrt(A) * al, g = type === 'hs' ? 1 : -1;
+    b0 = A * ((A + 1) + g * (A - 1) * cs + sq); b1 = -2 * g * A * ((A - 1) + g * (A + 1) * cs); b2 = A * ((A + 1) + g * (A - 1) * cs - sq);
+    a0 = (A + 1) - g * (A - 1) * cs + sq; a1 = 2 * g * ((A - 1) - g * (A + 1) * cs); a2 = (A + 1) - g * (A - 1) * cs - sq;
+  } else if (type === 'pk') {
+    b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A;
+  } else {
+    a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al;
+    if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; }
+  }
   return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+}
+// Respons magnitudo (dB) biquad pada frekuensi f
+function biquadDb(c, f, sr) {
+  const w = 2 * Math.PI * f / sr, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const nr = c.b0 + c.b1 * c1 + c.b2 * c2, ni = -(c.b1 * s1 + c.b2 * s2), dr = 1 + c.a1 * c1 + c.a2 * c2, di = -(c.a1 * s1 + c.a2 * s2);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di) + 1e-30);
 }
 function filt(x, c) {
   const y = new Float32Array(x.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
@@ -49,7 +64,7 @@ const N = 4096;
 const BANDS = { rumble: [20, 80], low: [80, 200], warm: [120, 250], mud: [200, 400], lowmid: [400, 1000], mid: [1000, 2000], presence: [2000, 5000], sib: [5000, 9000], air: [9000, 16000], voice: [300, 3400], hfx: [4000, 10000], vref: [300, 3000] };
 
 // Analisis satu channel satu jendela -> data mentah yang nanti diagregasi
-function analyzeWindow(x0, sr0) {
+function analyzeWindow(x0, sr0, opts) {
   const { x, sr } = toMax48k(x0, sr0);
   // peak & clipping (di sampel asli)
   let peak = 0, clip = 0, run = 0;
@@ -92,7 +107,50 @@ function analyzeWindow(x0, sr0) {
   const cents = frames.map(f => { let s = 0, w = 0; for (let k = 2; k < f.ps.length; k++) { s += k * f.ps[k]; w += f.ps[k]; } return w > 0 ? s / w * sr / N : 0; });
   let cm = 0; cents.forEach(c => cm += c); cm /= cents.length || 1;
   let cv = 0; cents.forEach(c => cv += (c - cm) * (c - cm)); cv = Math.sqrt(cv / (cents.length || 1)) / (cm || 1);
-  return { sr, peak, clip, envDb, fullDb, env, mod, lef, centVar: cv, frames, noiseDb: pct(envDb, 0.1) };
+  // loudness gaya BS.1770 (K-weighting), blok 400 ms hop 100 ms
+  const kx = filt(filt(x, biquad('hs', 1681.97, sr, 0.7071, 4.0)), biquad('hp', 38.13, sr, 0.5003));
+  const blk = Math.round(0.4 * sr), bh = Math.round(0.1 * sr), lufsBlocks = [];
+  for (let i = 0; i + blk <= kx.length; i += bh) { let z = 0; for (let k = i; k < i + blk; k++) z += kx[k] * kx[k]; lufsBlocks.push(-0.691 + db(z / blk)); }
+  return { sr, peak, clip, envDb, fullDb, env, mod, lef, centVar: cv, frames, noiseDb: pct(envDb, 0.1), lufsBlocks, f0: opts && opts.lite ? [] : pitchTrack(x, sr, env) };
+}
+
+// Nada dasar suara (autokorelasi, 60–400 Hz) pada frame bersuara
+function pitchTrack(x, sr, env) {
+  const f = Math.max(1, Math.floor(sr / 8000)), fs = sr / f;
+  const lp = filt(filt(x, biquad('lp', 900, sr)), biquad('hp', 50, sr));
+  const y = new Float32Array(Math.floor(lp.length / f)); for (let i = 0; i < y.length; i++) y[i] = lp[i * f];
+  const W = Math.round(0.04 * fs), H = Math.round(0.02 * fs), lo = Math.floor(fs / 400), hi = Math.ceil(fs / 60), out = [];
+  let emax = 0; for (const e of env) if (e > emax) emax = e;
+  for (let i = 0; i + W + hi < y.length; i += H) {
+    const ei = Math.min(env.length - 1, Math.floor(i * f / sr * 100)); if (env[ei] < emax * 0.25) continue;
+    let e0 = 0; for (let k = 0; k < W; k++) e0 += y[i + k] * y[i + k]; if (e0 <= 1e-12) continue;
+    let best = 0, lag = 0, prev = 1;
+    for (let L = lo; L <= hi; L++) {
+      let r = 0, e1 = 0; for (let k = 0; k < W; k++) { r += y[i + k] * y[i + k + L]; e1 += y[i + k + L] * y[i + k + L]; }
+      const v = r / Math.sqrt(e0 * e1 + 1e-20);
+      if (v > best && v > prev - 1) { best = v; lag = L; }
+      if (best > 0.85 && v < best - 0.2) break; // ambil puncak pertama yang kuat (hindari oktaf bawah)
+      prev = v;
+    }
+    if (best > 0.6 && lag) out.push(fs / lag);
+  }
+  return out;
+}
+// Pita 1/3 oktaf, daya pita dalam dBFS (RMS) dari spektrum frame Hann N titik
+const THIRD = [50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500];
+function bandDb(ps, sr, lo, hi) {
+  const df = sr / N; let s = 0;
+  for (let i = Math.max(1, Math.ceil(lo / df)); i <= Math.min(ps.length - 1, Math.floor(hi / df)); i++) s += ps[i];
+  return db(2 * s / (N * N * 0.375));
+}
+const R6 = Math.pow(2, 1 / 6);
+const thirds = (ps, sr) => THIRD.map(fc => fc * R6 < sr / 2 ? bandDb(ps, sr, fc / R6, fc * R6) : -120);
+// Loudness terintegrasi bergerbang (−70 LUFS absolut, −10 LU relatif)
+function gatedLoudness(blocks) {
+  const mean = ls => 10 * Math.log10(ls.reduce((s, l) => s + Math.pow(10, l / 10), 0) / ls.length);
+  const g1 = blocks.filter(l => l > -70); if (!g1.length) return { lufs: -70, gated: [] };
+  const rel = mean(g1) - 10, g2 = g1.filter(l => l > rel);
+  return { lufs: g2.length ? mean(g2) : mean(g1), gated: g2 };
 }
 
 // Korelasi bentuk gelombang (sumber listrik sama -> tinggi; bocoran akustik -> rendah)
@@ -154,4 +212,4 @@ function envCorr(a, b, maxLag = 40) {
   }
   return { r: best, lagMs: bestLag * 10 };
 }
-module.exports = { analyzeWindow, bandLevels, humProminence, avgSpectrum, envCorr, waveCorr, pct, db, N };
+module.exports = { analyzeWindow, bandLevels, humProminence, avgSpectrum, envCorr, waveCorr, pct, db, N, filt, biquad, biquadDb, THIRD, thirds, bandDb, gatedLoudness, pitchTrack };

@@ -14,7 +14,7 @@ const C = {
     freq: lin(20, 24000),          // semua frekuensi PEQ (shelf, band, HP/LP)
     gain: lin(-48, 48),            // gain band/shelf, dB
     q: lin(0, 10000),
-    'Gain': lin(-30, 15),          // gain output (0,6667 = 0 dB; dicek di Track Fx Editor)
+    'Gain': lin(-96, 48),          // gain output (0,6667 = 0 dB; 0,911 = +35,2 dB — dicek di Track Fx Editor 2026-12-05)
   },
   'Hard Limiter': {
     'Maximum Amplitude': lin(-100, 0),
@@ -42,17 +42,21 @@ const C = {
     release: lin(0, 5000),
     cutoff: lin(20, 20000),
     'LMAX: Threshold': lin(-20, 0),
+    'CrossOver Q': lin(0, 1),
   },
   'DeNoise': { 'Amount': lin(0, 100) },
 };
 
-// norm(efek, namaParam, nilaiSatuan) -> string "0.123456" untuk setParamValue
-function norm(fx, param, v) {
+function mapOf(fx, param) {
   const t = C[fx];
   let m = t[param];
   if (!m && fx === 'Parametric Equalizer') m = /Freq/i.test(param) ? t.freq : /Gain/.test(param) ? t.gain : /\bQ\b/.test(param) ? t.q : null;
   if (!m && fx === 'Multiband Compressor') m = /^Threshold/.test(param) ? t.threshold : /^Ratio/.test(param) ? t.ratio : /^Attack/.test(param) ? t.attack : /^Release/.test(param) ? t.release : /^Cutoff/.test(param) ? t.cutoff : null;
   if (!m) throw new Error('belum dikalibrasi: ' + fx + ' / ' + param);
-  return m.toNorm(v);
+  return m;
 }
-module.exports = { norm, C };
+// norm(efek, namaParam, nilaiSatuan) -> nilai 0–1 untuk setParamValue / XML
+const norm = (fx, param, v) => mapOf(fx, param).toNorm(v);
+// unit(efek, namaParam, nilaiNorm) -> satuan asli (untuk blok biner Multiband Compressor)
+const unit = (fx, param, n) => mapOf(fx, param).toUnit(n);
+module.exports = { norm, unit, C };
